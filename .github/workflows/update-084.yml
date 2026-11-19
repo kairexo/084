@@ -1,0 +1,136 @@
+name: 同步汉化文本更新
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-084-localize-release
+  cancel-in-progress: false
+
+jobs:
+  sync-084-localize-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: 获取最新 Release 信息
+        id: get_release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          RELEASE_JSON="$RUNNER_TEMP/release.json"
+          curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/LocalizeLimbusCompany/LocalizeLimbusCompany/releases/latest \
+            -o "$RELEASE_JSON"
+
+          VERSION="$(jq -r '.tag_name // empty' "$RELEASE_JSON")"
+          if [ -z "$VERSION" ]; then
+            echo "无法读取最新 Release 版本号" >&2
+            exit 1
+          fi
+
+          ASSET_NAME="LimbusLocalize_${VERSION}.zip"
+          DOWNLOAD_URL="$(jq -r --arg name "$ASSET_NAME" \
+            '.assets[] | select(.name == $name) | .browser_download_url' \
+            "$RELEASE_JSON" | head -n 1)"
+
+          if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
+            echo "未找到 Release 资源: $ASSET_NAME" >&2
+            echo "可用资源:" >&2
+            jq -r '.assets[].name' "$RELEASE_JSON" >&2
+            exit 1
+          fi
+
+          CURRENT_VERSION="$(cat .version 2>/dev/null || true)"
+          echo "最新版本: $VERSION"
+          echo "当前版本: ${CURRENT_VERSION:-none}"
+
+          if [ "$VERSION" = "$CURRENT_VERSION" ]; then
+            echo "new_version=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new_version=true" >> "$GITHUB_OUTPUT"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "asset_name=$ASSET_NAME" >> "$GITHUB_OUTPUT"
+            echo "download_url=$DOWNLOAD_URL" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 下载汉化压缩包
+        if: steps.get_release.outputs.new_version == 'true'
+        shell: bash
+        env:
+          ASSET_NAME: ${{ steps.get_release.outputs.asset_name }}
+          DOWNLOAD_URL: ${{ steps.get_release.outputs.download_url }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "$DOWNLOAD_URL" -o "$RUNNER_TEMP/$ASSET_NAME"
+          test -s "$RUNNER_TEMP/$ASSET_NAME"
+
+      - name: 添加 JP_ 前缀并生成汉化压缩包
+        if: steps.get_release.outputs.new_version == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.get_release.outputs.version }}
+          ASSET_NAME: ${{ steps.get_release.outputs.asset_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build_localize.py \
+            --archive "$RUNNER_TEMP/$ASSET_NAME" \
+            --version "$VERSION" \
+            --output "汉化${VERSION}.zip"
+          printf '%s\n' "$VERSION" > .version
+
+      - name: 上传构建产物
+        if: steps.get_release.outputs.new_version == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: 汉化${{ steps.get_release.outputs.version }}
+          path: 汉化${{ steps.get_release.outputs.version }}.zip
+          if-no-files-found: error
+
+      - name: 提交版本号
+        if: steps.get_release.outputs.new_version == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .version
+          if git diff --staged --quiet; then
+            exit 0
+          fi
+          git commit -m "同步汉化版本 ${{ steps.get_release.outputs.version }}"
+          git push origin HEAD
+
+      - name: 发布汉化压缩包
+        if: steps.get_release.outputs.new_version == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.get_release.outputs.version }}
+        run: |
+          set -euo pipefail
+          ASSET="汉化${VERSION}.zip"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" "$ASSET" --clobber
+            gh release edit "$VERSION" \
+              --title "汉化 $VERSION" \
+              --notes "汉化版本 $VERSION，文件位于压缩包内的 localize/cn/ 目录。"
+          else
+            gh release create "$VERSION" "$ASSET" \
+              --title "汉化 $VERSION" \
+              --notes "汉化版本 $VERSION，文件位于压缩包内的 localize/cn/ 目录。"
+          fi
