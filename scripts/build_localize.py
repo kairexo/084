@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a localized archive with JP_ prefixed filenames under localize/cn/."""
+"""Build a Localized archive with JP_ prefixed filenames under Localize/cn/."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ ARCHIVE_NAME_RE = re.compile(r"^LimbusLocalize_(?P<version>.+)\.zip$", re.IGNORE
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Add JP_ to every LLC_zh-CN filename and package it under localize/cn/."
+        description="Add JP_ to every LLC_zh-CN filename and package it under Localize/cn/."
     )
     parser.add_argument("--source", type=Path, help="Extracted LLC_zh-CN directory or localization zip")
     parser.add_argument("--archive", type=Path, help="LimbusLocalize_<version>.zip to extract and process")
@@ -78,7 +78,7 @@ def prefixed_relative_path(relative_path: Path) -> PurePosixPath:
     filename = relative_path.name
     if not filename.startswith(PREFIX):
         filename = f"{PREFIX}{filename}"
-    return PurePosixPath("localize", "cn", *relative_path.parent.parts, filename)
+    return PurePosixPath("Localize", "cn", *relative_path.parent.parts, filename)
 
 
 def verify_archive(archive: Path, expected_files: list[Path], source: Path) -> None:
@@ -97,7 +97,7 @@ def verify_archive(archive: Path, expected_files: list[Path], source: Path) -> N
             if info.is_dir():
                 continue
             parts = PurePosixPath(info.filename).parts
-            if parts[:2] != ("localize", "cn") or not parts[-1].startswith(PREFIX):
+            if parts[:2] != ("Localize", "cn") or not parts[-1].startswith(PREFIX):
                 raise RuntimeError(f"Invalid archive path: {info.filename}")
             if info.file_size != expected_sizes[info.filename]:
                 raise RuntimeError(f"Size mismatch for {info.filename}")
@@ -152,7 +152,7 @@ def build_and_verify(source: Path, version: str | None, output_arg: Path | None)
     print(f"Source: {source}")
     print(f"Files:  {len(files)}")
     print(f"Output: {output}")
-    print("Layout: localize/cn/<subdirectories>/JP_<filename>")
+    print("Layout: Localize/cn/<subdirectories>/JP_<filename>")
     return 0
 
 
